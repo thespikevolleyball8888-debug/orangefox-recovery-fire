@@ -1,36 +1,63 @@
-#
-#	This file is part of the OrangeFox Recovery Project
-# 	Copyright (C) 2023-2024 The OrangeFox Recovery Project
-#
-#	OrangeFox is free software: you can redistribute it and/or modify
-#	it under the terms of the GNU General Public License as published by
-#	the Free Software Foundation, either version 3 of the License, or
-#	any later version.
-#
-#	OrangeFox is distributed in the hope that it will be useful,
-#	but WITHOUT ANY WARRANTY; without even the implied warranty of
-#	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-#	GNU General Public License for more details.
-#
-# 	This software is released under GPL version 3 or any later version.
-#	See <http://www.gnu.org/licenses/>.
-#
-# 	Please maintain this if you use this script or any part of it
-#
+# Copyright (C) 2026 The OrangeFox Recovery Project
+# SPDX-License-Identifier: GPL-3.0-only
 
-# screen settings
-OF_STATUS_INDENT_LEFT := 48
-OF_STATUS_INDENT_RIGHT := 48
+# Maintainer
+OF_MAINTAINER := danhcng3822f
+
+# Security (must remain 0 so recovery does not stop adbd before UI unlocks)
+OF_ADVANCED_SECURITY := 0
+
+# Screen & notch geometry (1080x2460, top punch-hole 104px, corner radius 110px)
+OF_SCREEN_H := 2460
+OF_STATUS_H := 104
 OF_HIDE_NOTCH := 1
+OF_STATUS_INDENT_LEFT := 110
+OF_STATUS_INDENT_RIGHT := 110
+OF_ALLOW_DISABLE_NAVBAR := 0
 OF_CLOCK_POS := 1
+OF_OPTIONS_LIST_NUM := 9
 
-# other stuff
-OF_IGNORE_LOGICAL_MOUNT_ERRORS := 1
+# Quick backup list
+OF_QUICK_BACKUP_LIST := /boot;/md1img;/dtbo;/persist_image;
+
+# Flashlight & LEDs (aw3641e on kernel 6.6)
+OF_FLASHLIGHT_ENABLE := 1
+OF_FL_PATH1 := /sys/class/leds/torch-light0
+OF_FL_PATH2 := /sys/class/leds/flashlight
 OF_USE_GREEN_LED := 0
-OF_QUICK_BACKUP_LIST := /boot;/data;/super;
-OF_ENABLE_LPTOOLS := 1
-# OF_SUPPORT_ALL_BLOCK_OTA_UPDATES := 1
 
-# ----- data format stuff -----
-# automatically wipe /metadata after data format
+# Virtual A/B & vendor_boot v3 layout
+FOX_VIRTUAL_AB_DEVICE := 1
+FOX_VENDOR_BOOT_RECOVERY := 1
+OF_USE_AIDL_BOOT_CONTROL := 1
+OF_DYNAMIC_FULL_SIZE := 9126141952
+OF_IGNORE_LOGICAL_MOUNT_ERRORS := 1
+OF_NO_REFLASH_CURRENT_ORANGEFOX := 1
+OF_VAB_ORS_WIPE_DATA_IS_FORMAT := 1
+OF_ENABLE_ALL_PARTITION_TOOLS := 1
+OF_ENABLE_LPTOOLS := 1
+OF_USE_LZ4_COMPRESSION := 1
+
+# Data, Metadata & Crypto
+OF_DEFAULT_KEYMASTER_VERSION := 4.1
 OF_WIPE_METADATA_AFTER_DATAFORMAT := 1
+OF_FORCE_DATA_FORMAT_F2FS := 1
+OF_UNBIND_SDCARD_F2FS := 1
+OF_BIND_MOUNT_SDCARD_ON_FORMAT := 1
+OF_USE_DMCTL := 1
+OF_FORCE_CASEFOLDING := 1
+OF_NO_RELOAD_AFTER_DECRYPTION := 1
+OF_DONT_PATCH_ENCRYPTED_DEVICE := 1
+OF_KEEP_FORCED_ENCRYPTION := 1
+
+# Workarounds & Extra tools
+OF_LOOP_DEVICE_ERRORS_TO_LOG := 1
+OF_NO_TREBLE_COMPATIBILITY_CHECK := 1
+OF_USE_LEGACY_TIME_FIXUP := 1
+OF_DISABLE_MIUI_OTA_BY_DEFAULT := 1
+OF_NO_SPLASH_CHANGE := 1
+FOX_INSTALLER_DISABLE_AUTOREBOOT := 1
+OF_ENABLE_FRP_ADDON := 1
+FOX_DELETE_AROMAFM := 1
+FOX_USE_BASH_SHELL := 1
+FOX_USE_NANO_EDITOR := 1

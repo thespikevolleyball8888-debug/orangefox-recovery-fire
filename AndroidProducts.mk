@@ -1,11 +1,8 @@
-#
-# Copyright (C) 2024 The Android Open Source Project
-# Copyright (C) 2024 SebaUbuntu's TWRP device tree generator
-#
-# SPDX-License-Identifier: Apache-2.0
-#
+# Copyright (C) 2026 The OrangeFox Recovery Project
+# SPDX-License-Identifier: GPL-3.0-only
 
 PRODUCT_MAKEFILES := $(LOCAL_DIR)/twrp_fire.mk
 
-COMMON_LUNCH_CHOICES := twrp_fire-eng
-    
+COMMON_LUNCH_CHOICES := \
+    twrp_fire-bp2a-eng \
+    twrp_fire-eng

@@ -1,52 +1,111 @@
+# Copyright (C) 2026 The OrangeFox Recovery Project
+# SPDX-License-Identifier: GPL-3.0-only
+
 import /init.microtrust.rc
+
+on early-init
+    # Ensure pstore ramoops logs are readable for diagnostics
+    mount pstore pstore /sys/fs/pstore nodev noexec nosuid
 
 on init
     export LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib64/hw:/system/lib64/hw
+    setprop crypto.ready 1
+
+on fs
+    # Expose MT6768 eMMC bootdevice symlinks needed by libteei_daemon_vfs / fstab
+    wait /dev/block/platform/11230000.mmc 5
+    symlink /dev/block/platform/11230000.mmc /dev/block/platform/bootdevice
+    symlink /dev/block/platform/11230000.mmc /dev/block/bootdevice
+    install_keyring
 
 on property:ro.crypto.state=encrypted && property:ro.crypto.type=file
     install_keyring
 
-service vendor.gatekeeper-1-0 /vendor/bin/hw/android.hardware.gatekeeper@1.0-service
-    interface android.hardware.gatekeeper@1.0::IGatekeeper default
-    user root
-    group root
-    disabled
-    seclabel u:r:recovery:s0
+on boot
+    # Backlight, flashlight (aw3641e), and vibrator sysfs permissions
+    chmod 0666 /sys/class/leds/lcd-backlight/brightness
+    chmod 0666 /sys/class/leds/torch-light0/brightness
+    chmod 0666 /sys/class/leds/flashlight/brightness
+    chmod 0666 /sys/class/leds/vibrator/activate
+    chmod 0666 /sys/class/leds/vibrator/duration
+    chmod 0666 /sys/class/leds/vibrator/state
+    chmod 0666 /sys/class/leds/vibrator/brightness
+
+    # Start essential recovery AIDL HAL services
+    start vendor.boot-default
+    start vendor.health-default
+
+on post-fs
+    chown system log /sys/fs/pstore/console-ramoops
+    chmod 0440 /sys/fs/pstore/console-ramoops
+    chown system log /sys/fs/pstore/console-ramoops-0
+    chmod 0440 /sys/fs/pstore/console-ramoops-0
+    chown system log /sys/fs/pstore/pmsg-ramoops-0
+    chmod 0440 /sys/fs/pstore/pmsg-ramoops-0
 
 service vendor.keymaster-4-1-beanpod /vendor/bin/hw/android.hardware.keymaster@4.1-service.beanpod
     interface android.hardware.keymaster@4.0::IKeymasterDevice default
     interface android.hardware.keymaster@4.1::IKeymasterDevice default
     user root
-    group root drmrpc
-    oneshot
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib64:/vendor/lib64/hw:/system/lib64
     disabled
     seclabel u:r:recovery:s0
 
-on property:vendor.sys.listener.registered=true
-    start vendor.gatekeeper-1-0
+service vendor.gatekeeper /vendor/bin/hw/android.hardware.gatekeeper-service.beanpod
+    interface aidl android.hardware.gatekeeper.IGatekeeper/default
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib64:/vendor/lib64/hw:/system/lib64
+    disabled
+    seclabel u:r:recovery:s0
 
 on property:hwservicemanager.ready=true
     start vendor.keymaster-4-1-beanpod
-    start vendor.gatekeeper-1-0
+    start vendor.gatekeeper
+
+on property:vendor.soter.teei.init=INIT_OK
+    start vendor.keymaster-4-1-beanpod
+    start vendor.gatekeeper
 
 on property:ro.crypto.state=unsupported
-    stop teei_daemon
+    stop vendor.gatekeeper
     stop vendor.keymaster-4-1-beanpod
-    stop vendor.gatekeeper-1-0
+    stop teei_daemon
+    umount /mnt/vendor/persist
 
 on property:ro.crypto.state=unencrypted
-    stop teei_daemon
+    stop vendor.gatekeeper
     stop vendor.keymaster-4-1-beanpod
-    stop vendor.gatekeeper-1-0
+    stop teei_daemon
+    umount /mnt/vendor/persist
 
 on property:twrp.all.users.decrypted=true
-    stop teei_daemon
+    stop vendor.gatekeeper
     stop vendor.keymaster-4-1-beanpod
-    stop vendor.gatekeeper-1-0
+    stop teei_daemon
+    umount /mnt/vendor/persist
 
-on boot
-    mkdir /tmp/fox_flashlight 0755 root root
-    symlink /sys/class/leds/torch-light0/brightness_clone /tmp/fox_flashlight/brightness
-    symlink /sys/class/leds/torch-light0/max_brightness /tmp/fox_flashlight/max_brightness
-    start boot-hal-1-2
-    start health-hal-2-1
+on property:twrp.decrypt.done=true && property:twrp.user.999.decrypt=0
+    stop vendor.gatekeeper
+    stop vendor.keymaster-4-1-beanpod
+    stop teei_daemon
+    umount /mnt/vendor/persist
+
+on property:of_decryption_failed=true
+    stop vendor.gatekeeper
+    stop vendor.keymaster-4-1-beanpod
+    stop teei_daemon
+    umount /mnt/vendor/persist
+
+on property:ro.twrp.fastbootd=1
+    stop vendor.gatekeeper
+    stop vendor.keymaster-4-1-beanpod
+    stop teei_daemon
+    umount /mnt/vendor/persist
+
+on property:crypto.ready=0
+    stop vendor.gatekeeper
+    stop vendor.keymaster-4-1-beanpod
+    stop teei_daemon
+    umount /mnt/vendor/persist

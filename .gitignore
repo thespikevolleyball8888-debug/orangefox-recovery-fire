@@ -1,0 +1,15 @@
+# Staged proprietary blobs & prebuilt artifacts
+/recovery/root/system/bin/teei_daemon
+/recovery/root/vendor/bin/
+/recovery/root/vendor/lib64/
+/recovery/root/vendor/firmware/
+/recovery/root/vendor/thh/
+
+# Python / pytest / build outputs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.img
+*.zip
+verify-report.txt
+SHA256SUMS.txt

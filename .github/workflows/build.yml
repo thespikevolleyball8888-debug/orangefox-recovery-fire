@@ -1,0 +1,274 @@
+name: Build OrangeFox Recovery (fox_16.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: OrangeFox build type
+        required: true
+        default: Unofficial
+        type: choice
+        options:
+          - Unofficial
+          - Beta
+      create_release:
+        description: Create a GitHub Release with build artifacts
+        required: false
+        default: false
+        type: boolean
+      fox_branch:
+        description: OrangeFox manifest branch
+        required: true
+        default: fox_16.0
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build OrangeFox for Redmi 12 4G (fire - Android 16 GKI 6.6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Maximize disk space and configure swap
+        run: |
+          sudo systemctl stop docker containerd >/dev/null 2>&1 || true
+          docker system prune -af >/dev/null 2>&1 || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/share/swift \
+            /usr/local/share/powershell \
+            /usr/local/lib/node_modules \
+            /usr/share/miniconda \
+            /opt/az \
+            /opt/microsoft \
+            /usr/local/share/boost \
+            /usr/local/.ghcup \
+            /usr/local/share/chromium \
+            /usr/local/julia* \
+            /usr/lib/jvm \
+            /usr/share/gradle* \
+            /usr/share/maven* \
+            /usr/share/sbt \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /var/lib/docker \
+            /var/cache/apt/archives/* || true
+          sudo apt-get clean || true
+
+          swapon --show || true
+          if command -v zramctl >/dev/null 2>&1; then
+            ZDEV=$(sudo zramctl --find --size 12G --algorithm zstd 2>/dev/null || sudo zramctl --find --size 12G 2>/dev/null || true)
+            if [ -n "$ZDEV" ]; then
+              sudo mkswap "$ZDEV" >/dev/null && sudo swapon -p 100 "$ZDEV" || true
+            fi
+          fi
+          sudo fallocate -l 6G /swapfile_build
+          sudo chmod 600 /swapfile_build
+          sudo mkswap /swapfile_build
+          sudo swapon -p 10 /swapfile_build
+          sudo sysctl -w vm.swappiness=60 || true
+
+          free -h
+          swapon --show
+          df -h
+          echo "WORK_DIR=$HOME/fox" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies and repo tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git-core gnupg flex bison build-essential zip curl zlib1g-dev \
+            libc6-dev-i386 x11proto-core-dev libx11-dev lib32z1-dev \
+            libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig \
+            python3 python3-pytest python-is-python3 cpio lz4 zstd bc rsync aria2 binutils
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          path: dt
+
+      - name: Run device tree unit tests
+        run: |
+          cd "${GITHUB_WORKSPACE}/dt"
+          python3 -m pytest tests/ -v
+
+      - name: Sync OrangeFox ${{ inputs.fox_branch }} manifest
+        run: |
+          mkdir -p "$WORK_DIR"
+          cd "$WORK_DIR"
+          git config --global user.name "OrangeFox Builder"
+          git config --global user.email "noreply@github.com"
+          git config --global color.ui false
+          git config --global http.postBuffer 524288000
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
+          repo init --depth=1 --no-repo-verify \
+            -u https://gitlab.com/OrangeFox/Manifest.git \
+            -b "${{ inputs.fox_branch }}" \
+            -g default,-mips,-darwin,-notdefault
+          mkdir -p .repo/local_manifests
+          cat <<'EOF' > .repo/local_manifests/exclude_unused.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remove-project name="device/mondrian" />
+            <remove-project name="device/sm84xx-common" />
+          </manifest>
+          EOF
+          SYNC_FLAGS="-c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync --retry-fetches=5"
+          repo sync $SYNC_FLAGS -j"$(nproc --all)" \
+            || (echo "Retrying repo sync with -j2..." && sleep 10 && repo sync $SYNC_FLAGS -j2) \
+            || (echo "Final repo sync retry with -j1..." && sleep 15 && repo sync $SYNC_FLAGS -j1 --fail-fast)
+
+      - name: Stage device tree, fire-kernel, vendor blobs & apply fox_16.0 patches
+        run: |
+          mkdir -p "$WORK_DIR/device/xiaomi"
+          rm -rf "$WORK_DIR/device/xiaomi/fire" "$WORK_DIR/device/xiaomi/fire-kernel" /tmp/vendor_xiaomi_fire
+          cp -a "${GITHUB_WORKSPACE}/dt" "$WORK_DIR/device/xiaomi/fire"
+          git clone --depth=1 -b 16.0 https://github.com/crdroidandroid/android_device_xiaomi_fire-kernel.git "$WORK_DIR/device/xiaomi/fire-kernel"
+          git clone --depth=1 -b 16.0-gki https://github.com/crdroidandroid/proprietary_vendor_xiaomi_fire.git /tmp/vendor_xiaomi_fire
+
+          python3 "$WORK_DIR/device/xiaomi/fire/scripts/prepare_prebuilts.py" \
+            --kernel-dir "$WORK_DIR/device/xiaomi/fire-kernel" \
+            --vendor-dir /tmp/vendor_xiaomi_fire \
+            --device-dir "$WORK_DIR/device/xiaomi/fire"
+
+          python3 "$WORK_DIR/device/xiaomi/fire/scripts/patch_fox_tree.py" \
+            --fox-root "$WORK_DIR"
+
+          if [ ! -f "$WORK_DIR/external/avb/test/data/testkey_rsa4096.pem" ]; then
+            echo "ERROR: Missing external/avb/test/data/testkey_rsa4096.pem in synced OrangeFox tree!" >&2
+            ls -la "$WORK_DIR/external/avb/test/data/" || true
+            exit 1
+          fi
+
+          rm -rf /tmp/vendor_xiaomi_fire "$WORK_DIR/.repo"
+          df -h
+          du -sh "$WORK_DIR" "$WORK_DIR"/prebuilts/* 2>/dev/null | sort -hr | head -n 20 || true
+
+      - name: Compile OrangeFox (vendorbootimage)
+        run: |
+          cd "$WORK_DIR"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE=fire
+          export FOX_BUILD_TYPE="${{ inputs.build_type }}"
+          export LC_ALL=C
+          export GOGC=50
+          export GOMEMLIMIT=11GiB
+          export _JAVA_OPTIONS="-Xmx3g"
+          free -h
+          swapon --show
+          df -h
+
+          set +e
+          source build/envsetup.sh
+          lunch twrp_fire-bp2a-eng
+          LUNCH_RC=$?
+          set -e
+          if [ "$LUNCH_RC" -ne 0 ]; then
+            echo "ERROR: lunch twrp_fire-bp2a-eng failed with exit code $LUNCH_RC" >&2
+            exit "$LUNCH_RC"
+          fi
+
+          rm -f /tmp/disk_watchdog_triggered
+          (
+            renice -n 10 "$BASHPID" >/dev/null 2>&1 || true
+            ionice -c 2 -n 7 -p "$BASHPID" >/dev/null 2>&1 || true
+            mka -j2 adbd vendorbootimage
+          ) &
+          MKA_PID=$!
+
+          (
+            while kill -0 "$MKA_PID" 2>/dev/null; do
+              DISK_INFO=$(df -h / | awk 'NR==2 {print $3 "/" $2 " (" $4 " avail, " $5 ")"}')
+              MEM_INFO=$(free -m | awk '/Mem:/ {m=$3 "/" $2 "MB"} /Swap:/ {s=$3 "/" $2 "MB"} END {print "Mem=" m " Swap=" s}')
+              echo "[MONITOR] $(date -u +%H:%M:%SZ) | Disk: $DISK_INFO | $MEM_INFO"
+              AVAIL_KB=$(df -Pk / | awk 'NR==2 {print $4}')
+              if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt 3145728 ]; then
+                echo "FATAL: Free disk below 3 GiB ($AVAIL_KB KB) — aborting mka cleanly to preserve CI logs" >&2
+                df -h >&2
+                du -sh "$WORK_DIR" "$WORK_DIR/out" "$WORK_DIR"/out/* 2>/dev/null | sort -hr | head -n 15 >&2 || true
+                touch /tmp/disk_watchdog_triggered
+                pkill -TERM -P "$MKA_PID" 2>/dev/null || true
+                kill -TERM "$MKA_PID" 2>/dev/null || true
+                sleep 3
+                pkill -KILL -P "$MKA_PID" 2>/dev/null || true
+                kill -KILL "$MKA_PID" 2>/dev/null || true
+                break
+              fi
+              sleep 120
+            done
+          ) &
+          MON_PID=$!
+
+          set +e
+          wait "$MKA_PID"
+          MKA_RC=$?
+          set -e
+          kill "$MON_PID" 2>/dev/null || true
+          wait "$MON_PID" 2>/dev/null || true
+
+          df -h
+          free -h
+          if [ -f /tmp/disk_watchdog_triggered ]; then
+            exit 1
+          fi
+          exit "$MKA_RC"
+
+      - name: Verify compiled vendor_boot.img and stage artifacts
+        run: |
+          PRODUCT_OUT="${OUT_DIR:-$WORK_DIR/out}/target/product/fire"
+          VENDOR_BOOT_IMG="$PRODUCT_OUT/vendor_boot.img"
+          if [ ! -f "$VENDOR_BOOT_IMG" ]; then
+            echo "ERROR: $VENDOR_BOOT_IMG was not generated!" >&2
+            ls -la "$PRODUCT_OUT" || true
+            exit 1
+          fi
+
+          mkdir -p "$HOME/artifacts"
+          python3 "$WORK_DIR/device/xiaomi/fire/scripts/verify_vendor_boot.py" \
+            "$VENDOR_BOOT_IMG" \
+            --expected-modules-load "$WORK_DIR/device/xiaomi/fire-kernel/vendor_ramdisk/modules.load" \
+            --report "$HOME/verify-report.txt"
+
+          cp -v "$VENDOR_BOOT_IMG" "$HOME/artifacts/"
+          cp -v "$HOME/verify-report.txt" "$HOME/artifacts/"
+          shopt -s nullglob
+          for z in "$PRODUCT_OUT"/OrangeFox-*.zip; do
+            cp -v "$z" "$HOME/artifacts/"
+          done
+          (cd "$HOME/artifacts" && shopt -s nullglob && sha256sum vendor_boot.img OrangeFox-*.zip > SHA256SUMS.txt)
+          ls -lh "$HOME/artifacts"
+          cat "$HOME/artifacts/SHA256SUMS.txt"
+
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report
+          path: ~/verify-report.txt
+          if-no-files-found: ignore
+
+      - name: Upload build artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangefox-fire-${{ inputs.build_type }}
+          path: ~/artifacts/
+
+      - name: Create GitHub Release
+        if: inputs.create_release == true && success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="fire-${{ inputs.fox_branch }}-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "$HOME"/artifacts/* \
+            --title "OrangeFox ${{ inputs.build_type }} for Redmi 12 4G (fire - GKI 6.6)" \
+            --notes "Automated OrangeFox (${{ inputs.fox_branch }}, vendor_boot v3 for md1img_a) build for Xiaomi Redmi 12 4G (fire)."

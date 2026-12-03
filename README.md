@@ -1,139 +1,85 @@
-# OFRP Device Tree for Xiaomi Redmi 12
+# OrangeFox Recovery (`fox_16.0`) Device Tree for Xiaomi Redmi 12 4G (`fire`)
 
-The Xiaomi Redmi 12 (codenamed _"fire"_) is an entry-level smartphone from Xiaomi.
+OrangeFox Recovery (`fox_16.0`, Boot Header v3 `vendor_boot`) configured for **Xiaomi Redmi 12 4G (`fire` / `fire_global`)** running **Android 16 (crDroid 16, GKI kernel 6.6)** with Microtrust Beanpod TEE.
 
-It was announced and released in June 2023.
+> [!CAUTION]
+> This tree targets **Android 16 / GKI 6.6 (`vendor_boot` spliced inside `md1img_a`)**.  
+> **DO NOT** use old Android 13 / kernel 4.19 `boot.img` recovery builds (`BOARD_USES_RECOVERY_AS_BOOT`) if you run crDroid 16, TigerKitty kernel, or KernelSU on `boot_a`.
 
-## Device specifications
+## Key Architectural Differences vs. MIUI/HyperOS Kernel 4.19 Builds
 
-| Feature                        | Specification                                                     |
-| -----------------------------: | :---------------------------------------------------------------- |
-| Chipset                        | Mediatek MT6769H Helio G88                                        |
-| CPU                            | Octa-core (2x2.0 GHz Cortex-A75 & 6x1.8 GHz Cortex-A55)           |
-| GPU                            | Mali-G52 MC2                                                      |
-| Memory                         | 4GB / 6GB / 8GB RAM (LPDDR4X)                                     |
-| Shipped OS                     | Android 13, MIUI 14                                               |
-| Storage                        | 128GB / 256GB (eMMC 5.1)                                          |
-| SIM                            | Hybrid Dual SIM (Nano-SIM, dual stand-by)                         |
-| MicroSD                        | Up to 1TB                                                         |
-| Battery                        | 5000mAh Li-Po (non-removable), 18W fast charge                    |
-| Dimensions                     | 168.6 x 76.3 x 8.2 mm (6.64 x 3.00 x 0.32 in)                     |
-| Display                        | 6.79", 1080 x 2460 pixels, IPS LCD, 90Hz (~396 ppi density)       |
-| Rear Camera 1                  | 50 MP, f/1.8, (wide), PDAF                                        |
-| Rear Camera 2                  | 8 MP, f/2.2, 120˚ (ultrawide)                                     |
-| Rear Camera 3                  | 2 MP, f/2.4, (macro)                                              |
-| Front Camera                   | 8 MP, f/2.1                                                       |
-| Fingerprint                    | (side-mounted)                                                    |
-| Sensors                        | accelerometer, compass                                            |
+| Component | Legacy MIUI 14 (4.19) | crDroid 16 / GKI 6.6 (`fox_16.0`) |
+| --- | --- | --- |
+| Recovery container | `boot.img` (Header v2) | `vendor_boot.img` (Header v3, spliced at `[63 MiB, 127 MiB)` inside `md1img_a`) |
+| `boot_a` | Overwritten by recovery | **Untouched** (preserves GKI 6.6 / TigerKitty / KernelSU) |
+| First-stage fstab | `fstab.emmc` / MIUI overlays | [rootdir/etc/fstab.mt6768](rootdir/etc/fstab.mt6768) (`system`/`system_ext`/`product` `ext4`, `vendor*`/`odm_dlkm` `erofs`) |
+| FBE encryption | `wrappedkey=true` | `aes-256-xts:aes-256-cts:v2` inlinecrypt **without** `wrappedkey` |
+| Gatekeeper & Keymaster | HIDL `gatekeeper@1.0` | Beanpod AIDL `IGatekeeper/default` + HIDL `keymaster@4.1` (with `Decrypt.cpp` AuthToken fix) |
+| TEE daemon & linker | `/system/bin/teei_daemon` | `/system/bin/teei_daemon` + `/vendor/${LIB}` added to `ld.config.txt` |
+| Recovery HAL SELinux | Mixed domains | `vendor.boot-default` & `vendor.health-default` forced to `u:r:recovery:s0` |
+| Kernel SCP fix | Not needed | `scripts/prepare_prebuilts.py` patches `scp.ko` `.init.text+0x16d4` (`scp_enable == 0` -> return `0`) |
 
-$~$
+## Build & Preparation Scripts
 
-## Working features so far
+1. **Stage kernel modules, trimmed DTB, patched `scp.ko` & Beanpod blobs:**
+   ```bash
+   python3 device/xiaomi/fire/scripts/prepare_prebuilts.py \
+     --kernel-dir device/xiaomi/fire-kernel \
+     --vendor-dir /path/to/proprietary_vendor_xiaomi_fire \
+     --device-dir device/xiaomi/fire
+   ```
+2. **Apply required `fox_16.0` tree patches (SELinux HAL labels, `ld.config.txt`, `system/vold/Decrypt.cpp`):**
+   ```bash
+   python3 device/xiaomi/fire/scripts/patch_fox_tree.py --fox-root /path/to/orangefox
+   ```
+3. **Compile (`fox_16.0`):**
+   ```bash
+   export ALLOW_MISSING_DEPENDENCIES=true
+   export FOX_BUILD_DEVICE=fire
+   export LC_ALL=C
+   source build/envsetup.sh
+   lunch twrp_fire-bp2a-eng
+   mka -j2 adbd vendorbootimage
+   ```
+4. **Verify compiled `vendor_boot.img`:**
+   ```bash
+   python3 device/xiaomi/fire/scripts/verify_vendor_boot.py \
+     out/target/product/fire/vendor_boot.img \
+     --expected-modules-load device/xiaomi/fire-kernel/vendor_ramdisk/modules.load
+   ```
 
-### Blocking checks
-- [X] Correct screen/recovery size
-- [X] Working Touch, screen
-- [X] Working slot switching
-- [X] Backup to internal/microSD
-- [X] Restore from internal/microSD
-- [X] reboot to system
-- [X] ADB
+## Packing & Safe Flashing on `fire` (`md1img_a`)
 
-### Medium checks
-- [X] update.zip sideload
-- [X] UI colors (red/blue inversions)
-- [X] Screen goes off and on
-- [X] F2FS/EXT4 Support, exFAT/NTFS where supported
-- [X] all important partitions listed in mount/backup lists
-- [X] backup/restore to/from external (USB-OTG) storage
-- [X] backup/restore to/from adb (https://gerrit.omnirom.org/#/c/15943/)
-- [X] decrypt /data
-- [X] Correct date
+On MediaTek `fire` with crDroid 16, `lk_a` ignores `vendor_boot_a` and loads recovery's `vendor_boot` from bytes `[66060288, 133169152)` (`[63 MiB, 127 MiB)`) inside `md1img_a` (`128 MiB`), leaving `[0, 63 MiB)` modem firmware and `[127 MiB, 128 MiB)` MTK footer intact.
 
-### Minor checks
-- [X] MTP export
-- [X] reboot to bootloader
-- [X] reboot to recovery
-- [X] poweroff
-- [X] battery level
-- [X] temperature
-- [ ] ~~encrypted backups~~ (no option)
-- [X] input devices via USB (USB-OTG) - keyboard, mouse and disks
-- [ ] ~~USB mass storage export~~ (unavailable)
-- [X] set brightness
-- [X] vibrate
-- [X] screenshot
-- [X] partition SD card
+1. **Back up your working `md1img_a` first** (via root ADB or `mtkclient`):
+   ```bash
+   adb shell 'su -c "dd if=/dev/block/by-name/md1img_a of=/sdcard/backup_md1img_a.img bs=1M"'
+   adb pull /sdcard/backup_md1img_a.img .
+   ```
+2. **Splice `vendor_boot.img` cleanly into your `md1img_a` backup:**
+   ```bash
+   python3 scripts/pack_md1img.py \
+     --stock-md1img backup_md1img_a.img \
+     --vendor-boot out/target/product/fire/vendor_boot.img \
+     --output md1img_orangefox.img
+   ```
+3. **Flash ONLY `md1img_a` in Fastboot (NEVER flash `boot_a`):**
+   ```bash
+   adb reboot bootloader
+   fastboot flash md1img_a md1img_orangefox.img
+   ```
+   Do **NOT** run `fastboot reboot recovery` (forcing the `boot-recovery` flag into `misc` can trap MediaTek bootloaders in recovery loops if boot fails). Instead, hold **`Vol+`** and run:
+   ```bash
+   fastboot reboot
+   ```
+   If you ever get stuck booting recovery, restore `backup_md1img_a.img` to `md1img_a` over MediaTek BROM using `mtkclient`:
+   ```bash
+   python3 mtk.py w md1img_a backup_md1img_a.img
+   ```
 
-$~$
-
-## How to build
-
-1. Set up the build environment following the instructions [here](https://wiki.orangefox.tech/en/dev/building#h-0-prepare-the-build-environment-debian-based-linux-distros)
-
-2. In the root folder of the fetched [repo](https://wiki.orangefox.tech/en/dev/building#h-1-sync-orangefox-sources-and-minimal-manifest), clone the device tree:
-
-```bash
-git clone https://github.com/Linyx9/orangefox-recovery-fire device/xiaomi/fire
-```
-
-3. To build:
-
-```bash
-cd ~/OrangeFox # (or whichever directory has the synced manifest)
-  /bin/bash # if your Linux shell isn't bash
-  export ALLOW_MISSING_DEPENDENCIES=true
-  export FOX_BUILD_DEVICE=<device>
-  export LC_ALL="C"
-
-# for all brances
-  source build/envsetup.sh
-
-# for branches lower than 11.0
-  lunch omni_<device>-eng && mka recoveryimage
-
-# for branches lower than 11.0, with A/B partitioning
-  lunch omni_<device>-eng && mka bootimage
-
-# for the 11.0 (or higher) branch
-  lunch twrp_<device>-eng && mka adbd recoveryimage
-
-# for the 11.0 (or higher) branch, with A/B partitioning
-  lunch twrp_<device>-eng && mka adbd bootimage
-
-# for the 12.1 (or higher) branch, vendor_boot-as-recovery builds [this is highly experimental and unsupported!]
-  lunch twrp_<device>-eng && mka adbd vendorbootimage
-```
-
-$~$
-
-## How to install "permanently"
-
-1. download orangefox image [here](https://github.com/mahdi-salimi05/OrangeFox-Action-Builder/releases/latest).
-
-2. dump your boot image with [mtkclient](https://github.com/bkerler/mtkclient):
+## Running Unit Tests
 
 ```bash
-python3 mtk r boot boot.img
+uv run --with pytest pytest -v
 ```
-
-3. flash [orangefox image](https://github.com/mahdi-salimi05/OrangeFox-Action-Builder/releases/latest) to your boot_a "or boot" partition
-
-```bash
-fastboot flash boot OrangeFox-R12.1-Unofficial-fire.img
-```
-
-4. reboot to recovery
-
-```bash
-fastboot reboot recovery
-```
-
-5. Once booted, put your stock boot image in Internalstorage , MicroSdcard or Usb-Otg then Flash stock boot image in boot partition and tick (Flash to both slots) (this will remove OF recovery form your device; you need to reflash orange fox from menu>Flash current OF).
-after that it is better to flash OF.zip file 
-## Credits
-
-AntarcticShaurant TWRP Device tree: https://github.com/redmi-fire-devs/twrp_device_xiaomi_fire
-## Device picture
-
-![xiaomi-redmi-12-1](https://github.com/AntarticShaurant/android_device_xiaomi_fire/assets/109678650/bd593af4-92d4-4d5a-872d-e21bbb699a89)

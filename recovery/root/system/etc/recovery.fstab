@@ -1,12 +1,17 @@
-# <src>                                             <mnt_point>          <type>          <mnt_flags and options>                                                                                                               <fs_mgr_flags>
+# Copyright (C) 2026 The OrangeFox Recovery Project
+# SPDX-License-Identifier: GPL-3.0-only
 
-# Core Partitions (Dynamic Partitions, ext4)
-system                                              /system              ext4            ro wait,slotselect,logical
-vendor                                              /vendor              ext4            ro wait,slotselect,logical                                                                                                            wait,slotselect,avb,logical,first_stage_mount
-product                                             /product             ext4            ro wait,slotselect,logical                                                                                                            wait,slotselect,avb,logical,first_stage_mount
+#<src>                                  <mnt_point>            <type>  <mnt_flags and options>                                                                                             <fs_mgr_flags>
+# Logical partitions (matching live crDroid 16 super layout: no duplicate entries)
+system                                  /system                ext4    ro,barrier=1                                                                                                         wait,slotselect,avb=vbmeta_system,logical,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey
+system_ext                              /system_ext            ext4    ro,barrier=1                                                                                                         wait,slotselect,avb=vbmeta_system,logical,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey
+product                                 /product               ext4    ro,barrier=1                                                                                                         wait,slotselect,avb,logical
+vendor                                  /vendor                erofs   ro                                                                                                                   wait,slotselect,avb,logical
+vendor_dlkm                             /vendor_dlkm           erofs   ro                                                                                                                   wait,slotselect,avb,logical
+odm_dlkm                                /odm_dlkm              erofs   ro                                                                                                                   wait,slotselect,avb,logical
+system_dlkm                             /system_dlkm           erofs   ro                                                                                                                   wait,slotselect,avb,logical
 
-
-/dev/block/platform/bootdevice/by-name/userdata     /data                f2fs            noatime,nosuid,nodev,discard,noflush_merge,reserve_root=134217,resgid=1065,inlinecrypt,checkpoint_merge,fsync_mode=nobarrier          wait,check,formattable,quota,latemount,resize,reservedsize=128m,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2,keydirectory=/metadata/vold/metadata_encryption
-/dev/block/platform/bootdevice/by-name/md_udc       /metadata            ext4            noatime,nosuid,nodev,discard wait,check,formattable
-/dev/block/platform/bootdevice/by-name/misc         /misc                emmc            defaults       defaults
-/dev/block/platform/bootdevice/by-name/boot         /boot                emmc            defaults       slotselect
+# Core physical partitions (/metadata = md_udc, /data = FBE v2 inlinecrypt without wrappedkey, /misc = BCB)
+/dev/block/by-name/md_udc               /metadata              ext4    noatime,nosuid,nodev,discard                                                                                         wait,check,formattable
+/dev/block/by-name/userdata             /data                  f2fs    noatime,nosuid,nodev,discard,noflush_merge,fsync_mode=nobarrier,reserve_root=134217,resgid=1065,inlinecrypt           wait,check,formattable,quota,latemount,readahead_size_kb=128,reservedsize=128m,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2
+/dev/block/by-name/misc                 /misc                  emmc    defaults                                                                                                             defaults
