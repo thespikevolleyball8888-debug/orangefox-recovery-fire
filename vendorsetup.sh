@@ -64,4 +64,3 @@ export OF_QUICK_BACKUP_LIST="/boot;/md1img;/dtbo;/persist_image;"
 # Extra tools
 export FOX_DELETE_AROMAFM=1
 export FOX_USE_BASH_SHELL=1
-export FOX_USE_NANO_EDITOR=1
